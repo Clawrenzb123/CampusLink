@@ -1,0 +1,107 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CampusLink · Buildings &amp; Places</title><link rel="stylesheet" href="css/style.css"></head>
+<body data-page="buildings"><main class="wrap directory-wrap">
+<section class="directory-hero"><span class="eyebrow">Explore DOrSU Main Campus</span><h1>Buildings &amp; Places</h1><p>Find campus facilities, services, and destinations. Search by name or type to get started.</p>
+<div class="directory-search-wrap"><label class="directory-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg><input id="directory-search" type="search" placeholder="Search buildings, services, labs..." aria-label="Search buildings and places" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="directory-suggestions" aria-activedescendant=""><button type="button" id="directory-clear" aria-label="Clear search" hidden>×</button></label><div class="directory-suggestions" id="directory-suggestions" role="listbox" aria-label="Suggested locations" hidden></div></div>
+<p class="directory-count" id="directory-count" role="status" aria-live="polite"></p></section>
+<section class="directory-section"><div class="directory-section-heading"><div><span class="eyebrow">Campus facilities</span><h2>Buildings</h2></div><span class="section-accent" aria-hidden="true">01</span></div><div class="grid" id="b"></div><p class="directory-empty" id="buildings-empty" hidden>No buildings match your search.</p></section>
+<section class="directory-section"><div class="directory-section-heading"><div><span class="eyebrow">Around campus</span><h2>Places</h2></div><span class="section-accent" aria-hidden="true">02</span></div><div class="grid" id="p"></div><p class="directory-empty" id="places-empty" hidden>No places match your search.</p></section>
+</main>
+<script src="js/data.js"></script><script src="js/auth.js"></script><script src="js/common.js"></script><script>
+const cd=b=>`<article class="card" data-location-id="${b.id}"><div class="ph photo-gallery" data-place="${b.folder}/${b.id}" data-alt="${b.name}"><span class="photo-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l2-2h6l2 2h4v12H3z"/><circle cx="12" cy="13" r="3.5"/></svg><span>Location photo coming soon</span></span><img class="gallery-image" src="${b.folder}/${b.id}/photo.jpg" alt="${b.name}"></div><div><small>${b.label}</small><h3>${b.name}</h3><div class="card-actions"><a class="btn destination-btn" href="map.html#${b.id}" aria-label="Set ${b.name} as your destination">Set destination <span aria-hidden="true">→</span></a><button type="button" class="qr-icon-btn" data-qr-id="${b.id}" data-qr-name="${b.name}" aria-label="Show QR code for ${b.name}" title="Show QR code"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zm2 2v3h3V5zm9-2h7v7h-7zm2 2v3h3V5zM3 14h7v7H3zm2 2v3h3v-3zm9-2h2v2h-2zm4 0h3v3h-3zm-4 4h3v3h-3zm4 1h3v2h-3z"/></svg></button></div></div></article>`;
+b.innerHTML=CAMPUS.buildings.filter(x=>x.folder=='buildings').map(cd).join('');p.innerHTML=CAMPUS.buildings.filter(x=>x.folder=='places').map(cd).join('');
+const directorySearch=document.getElementById('directory-search'),directoryClear=document.getElementById('directory-clear'),directoryCount=document.getElementById('directory-count');
+const directorySuggestions=document.getElementById('directory-suggestions');
+let activeSuggestion=-1,suggestionPlaces=[];
+function normalizeDirectoryText(text){return String(text||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim()}
+function filterDirectory(){
+ const query=normalizeDirectoryText(directorySearch.value),tokens=query.split(/\s+/).filter(Boolean);
+ let visible=0,buildingCount=0,placeCount=0;
+ document.querySelectorAll('.card[data-location-id]').forEach(card=>{
+  const place=CAMPUS.buildings.find(item=>item.id===card.dataset.locationId);
+  const searchable=normalizeDirectoryText([place.name,place.label,...place.aliases].join(' '));
+  const matches=tokens.every(token=>searchable.includes(token));
+  card.hidden=!matches;
+  if(matches){visible++;if(place.folder==='buildings')buildingCount++;else placeCount++}
+ });
+ document.getElementById('buildings-empty').hidden=buildingCount>0;
+ document.getElementById('places-empty').hidden=placeCount>0;
+ directoryCount.textContent=query?`${visible} matching location${visible===1?'':'s'}`:`${visible} campus locations`;
+ directoryClear.hidden=!directorySearch.value;
+}
+function closeSuggestions(){
+ directorySuggestions.hidden=true;directorySuggestions.replaceChildren();activeSuggestion=-1;
+ directorySearch.setAttribute('aria-expanded','false');directorySearch.setAttribute('aria-activedescendant','');
+}
+function chooseSuggestion(place){
+ directorySearch.value=place.name;filterDirectory();closeSuggestions();
+}
+function updateSuggestions(){
+ const query=normalizeDirectoryText(directorySearch.value);
+ activeSuggestion=-1;
+ if(!query){closeSuggestions();return}
+ suggestionPlaces=CAMPUS.buildings.map(place=>({place,search:normalizeDirectoryText([place.name,place.label,...place.aliases].join(' '))}))
+  .filter(item=>item.search.includes(query))
+  .sort((a,b)=>{
+   const aStarts=normalizeDirectoryText(a.place.name).startsWith(query),bStarts=normalizeDirectoryText(b.place.name).startsWith(query);
+   return Number(bStarts)-Number(aStarts)||a.place.name.localeCompare(b.place.name);
+  }).slice(0,6).map(item=>item.place);
+ directorySuggestions.replaceChildren();
+ suggestionPlaces.forEach((place,index)=>{
+  const option=document.createElement('button');
+  option.type='button';option.className='directory-suggestion';option.id='directory-option-'+index;
+  option.setAttribute('role','option');option.setAttribute('aria-selected','false');
+  const name=document.createElement('span'),category=document.createElement('small');
+  name.textContent=place.name;category.textContent=place.label;
+  option.append(name,category);
+  option.addEventListener('mousedown',event=>event.preventDefault());
+  option.addEventListener('click',()=>chooseSuggestion(place));
+  directorySuggestions.append(option);
+ });
+ directorySuggestions.hidden=suggestionPlaces.length===0;
+ directorySearch.setAttribute('aria-expanded',String(suggestionPlaces.length>0));
+ directorySearch.setAttribute('aria-activedescendant','');
+}
+function moveSuggestionSelection(direction){
+ if(directorySuggestions.hidden||!suggestionPlaces.length)return;
+ activeSuggestion=(activeSuggestion+direction+suggestionPlaces.length)%suggestionPlaces.length;
+ directorySuggestions.querySelectorAll('.directory-suggestion').forEach((option,index)=>{
+  const selected=index===activeSuggestion;
+  option.classList.toggle('active',selected);option.setAttribute('aria-selected',String(selected));
+ });
+ directorySearch.setAttribute('aria-activedescendant','directory-option-'+activeSuggestion);
+}
+directorySearch.addEventListener('input',()=>{filterDirectory();updateSuggestions()});
+directorySearch.addEventListener('keydown',event=>{
+ if(event.key==='ArrowDown'&& !directorySuggestions.hidden){event.preventDefault();moveSuggestionSelection(1)}
+ else if(event.key==='ArrowUp'&&!directorySuggestions.hidden){event.preventDefault();moveSuggestionSelection(-1)}
+ else if(event.key==='Enter'&&activeSuggestion>=0){event.preventDefault();chooseSuggestion(suggestionPlaces[activeSuggestion])}
+ else if(event.key==='Escape'&&!directorySuggestions.hidden){event.preventDefault();closeSuggestions()}
+});
+directorySearch.addEventListener('focus',updateSuggestions);
+document.addEventListener('click',event=>{if(!event.target.closest('.directory-search-wrap'))closeSuggestions()});
+directoryClear.addEventListener('click',()=>{directorySearch.value='';filterDirectory();closeSuggestions();directorySearch.focus()});
+filterDirectory();
+document.querySelectorAll('.photo-gallery').forEach(setupCardGallery);
+document.querySelectorAll('[data-qr-id]').forEach(button=>{
+ button.onclick=()=>CampusQR.open(button.dataset.qrName,button.dataset.qrId);
+});
+function setupCardGallery(gallery){
+ const base=gallery.dataset.place,alt=gallery.dataset.alt,photos=[base+'/photo.jpg'];
+ let index=0;
+ Promise.all([2,3].map(n=>new Promise(resolve=>{
+  const candidate=base+'/photo'+n+'.jpg',probe=new Image();
+  probe.onload=()=>resolve(candidate);probe.onerror=()=>resolve(null);probe.src=candidate;
+ }))).then(extra=>{photos.push(...extra.filter(Boolean));renderControls()});
+ const img=gallery.querySelector('.gallery-image');
+ img.onerror=()=>{img.style.display='none';gallery.querySelector('.photo-empty').style.display='flex'};
+ img.onload=()=>{img.style.display='block';gallery.querySelector('.photo-empty').style.display='none'};
+ function show(n){index=(n+photos.length)%photos.length;img.src=photos[index];gallery.querySelectorAll('.gallery-dot').forEach((dot,i)=>dot.classList.toggle('active',i===index))}
+ function renderControls(){if(photos.length<2)return;
+ gallery.insertAdjacentHTML('beforeend','<button type="button" class="gallery-arrow gallery-prev" aria-label="Previous photo">‹</button><button type="button" class="gallery-arrow gallery-next" aria-label="Next photo">›</button><div class="gallery-dots"></div>');
+ const dots=gallery.querySelector('.gallery-dots');dots.innerHTML=photos.map((_,i)=>`<button type="button" class="gallery-dot${i===0?' active':''}" aria-label="Photo ${i+1}"></button>`).join('');
+ gallery.querySelector('.gallery-prev').onclick=e=>{e.preventDefault();show(index-1)};
+ gallery.querySelector('.gallery-next').onclick=e=>{e.preventDefault();show(index+1)};
+ dots.querySelectorAll('.gallery-dot').forEach((dot,i)=>dot.onclick=e=>{e.preventDefault();show(i)});
+ }
+}
+</script><script src="lib/qrcode.min.js"></script><script src="js/qr.js"></script></body></html>

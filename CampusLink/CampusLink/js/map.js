@@ -1,0 +1,115 @@
+const C=CAMPUS,$=id=>document.getElementById(id),mk={};let map,me=null,meM=null,accuracyM=null,line=null,cur=null,selected=null,gt=null,locWatch=null,pathGraph={};
+const normalize=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim();
+const fm=d=>d>=1000?(d/1000).toFixed(1)+' kilometers':Math.round(d)+' meters';
+const ic=(s,d)=>L.divIcon({className:'',html:`<div class="dot${s?' sel':''}${d?' dest':''}"></div>`,iconSize:[22,22],iconAnchor:[11,11]});
+const photo=b=>`${b.folder}/${b.id}/photo.jpg`;
+let mapGalleryPhotos=[],mapGalleryIndex=0;
+function showMapGalleryPhoto(index){
+ if(!mapGalleryPhotos.length)return;
+ mapGalleryIndex=(index+mapGalleryPhotos.length)%mapGalleryPhotos.length;
+ const im=$('ph');im.style.display='block';im.src=mapGalleryPhotos[mapGalleryIndex];
+ document.querySelectorAll('#info .gallery-dot').forEach((dot,i)=>dot.classList.toggle('active',i===mapGalleryIndex));
+}
+function setupMapGallery(b){
+ const base=photo(b).replace(/\/photo\.jpg$/,''),photos=[photo(b)];
+ const gallery=document.querySelector('#info .photo-gallery');
+ gallery.querySelectorAll('.gallery-arrow,.gallery-dots').forEach(el=>el.remove());
+ mapGalleryPhotos=photos;mapGalleryIndex=0;
+ Promise.all([2,3].map(n=>new Promise(resolve=>{
+  const candidate=base+'/photo'+n+'.jpg',probe=new Image();
+  probe.onload=()=>resolve(candidate);probe.onerror=()=>resolve(null);probe.src=candidate;
+ }))).then(extra=>{
+  mapGalleryPhotos=[photo(b),...extra.filter(Boolean)];
+  if(mapGalleryPhotos.length>1){
+   gallery.insertAdjacentHTML('beforeend','<button type="button" class="gallery-arrow gallery-prev" aria-label="Previous photo">‹</button><button type="button" class="gallery-arrow gallery-next" aria-label="Next photo">›</button><div class="gallery-dots"></div>');
+   gallery.querySelector('.gallery-dots').innerHTML=mapGalleryPhotos.map((_,i)=>`<button type="button" class="gallery-dot${i===0?' active':''}" aria-label="Photo ${i+1}"></button>`).join('');
+   gallery.querySelector('.gallery-prev').onclick=()=>showMapGalleryPhoto(mapGalleryIndex-1);
+   gallery.querySelector('.gallery-next').onclick=()=>showMapGalleryPhoto(mapGalleryIndex+1);
+   gallery.querySelectorAll('.gallery-dot').forEach((dot,i)=>dot.onclick=()=>showMapGalleryPhoto(i));
+  }
+  showMapGalleryPhoto(0);
+ });
+}
+addEventListener('campus-ready',()=>{
+ map=L.map('map',{zoomSnap:.25,attributionControl:false,maxBoundsViscosity:1});
+ L.imageOverlay('img/campus-plan.png',C.bounds).addTo(map);map.fitBounds(C.bounds);
+ const z=map.getBoundsZoom(C.bounds);map.setMinZoom(z).setMaxZoom(z+2.5).setMaxBounds(L.latLngBounds(C.bounds).pad(.03));
+ buildPathGraph();
+ C.buildings.forEach(b=>{mk[b.id]=L.marker([b.lat,b.lng],{icon:ic(0)}).addTo(map).bindTooltip(b.name,{direction:'top',offset:[0,-8]}).on('click',()=>pick(b.id))});
+ render(C.buildings); $('q').oninput=e=>search(e.target.value);
+ $('q').onkeydown=e=>{if(e.key==='Enter'){const first=$('list').querySelector('.item');if(first)first.click()}};
+ $('close-info').onclick=closeInfo;
+ $('set-destination').onclick=setDestination;
+ $('clear-destination').onclick=clearDestination;
+ $('hide-directory').onclick=()=>toggleDirectory(false);
+ $('show-directory').onclick=()=>toggleDirectory(true);
+ $('map-qr').onclick=()=>{if(selected)CampusQR.open(selected.name,selected.id)};
+ $('vg').onchange=e=>{clearInterval(gt);if(e.target.checked){tell();gt=setInterval(()=>me&&tell(),25000)}};
+ if(location.hash){pick(location.hash.slice(1));setDestination()}
+});
+function toggleDirectory(open){$('directory-panel').hidden=!open;$('show-directory').hidden=open;
+ document.querySelector('.app').classList.toggle('directory-hidden',!open);
+ requestAnimationFrame(()=>map.invalidateSize({pan:false}))}
+function search(raw){const v=normalize(raw);const l=!v?C.buildings:C.buildings.filter(b=>normalize([b.name,b.label,...b.aliases].join(' ')).includes(v));
+ render(l);say(v?(l.length?`${l.length} matching location${l.length===1?'':'s'} found`:'No matching location found. Try a shorter name or category.'):`Showing ${l.length} locations`)}
+function render(l){$('list').innerHTML=l.map(b=>`<div class="item${cur&&cur.id===b.id?' destination':''}" id="i-${b.id}" role="button" tabindex="0" onclick="pick('${b.id}')">${b.name}<span class="dest-tag"${cur&&cur.id===b.id?'':' hidden'}>Destination</span><small>${b.label}</small></div>`).join('');
+ $('list').querySelectorAll('.item').forEach(el=>el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();el.click()}})}
+function clearRoute(){if(line){map.removeLayer(line);line=null}}
+function closeInfo(){$('info').style.display='none'}
+function clearDestination(){if(cur)mk[cur.id].setIcon(ic(0)).setZIndexOffset(0);if(selected&&(!cur||selected.id!==cur.id))mk[selected.id].setIcon(ic(0)).setZIndexOffset(0);cur=null;selected=null;$('info').style.display='none';
+ document.querySelectorAll('.item').forEach(e=>{e.classList.remove('on','destination');const tag=e.querySelector('.dest-tag');if(tag)tag.hidden=true});$('set-destination').classList.remove('is-set');$('set-destination').textContent='Set destination';$('set-destination').disabled=false;$('set-destination').setAttribute('aria-pressed','false');$('clear-destination').style.display='none';clearRoute();
+ history.replaceState(null,'',location.pathname+location.search);map.fitBounds(C.bounds);
+ say('Destination cleared. Choose a building or place to set another destination.')}
+function setDestination(){if(!selected)return;if(cur&&cur.id!==selected.id)mk[cur.id].setIcon(ic(0)).setZIndexOffset(0);cur=selected;mk[cur.id].setIcon(ic(1,true)).setZIndexOffset(1000);
+ history.replaceState(null,'','#'+cur.id);route();updateDestinationUI();say(`${cur.name} set as your destination.`)}
+function updateDestinationUI(){const active=!!(cur&&selected&&cur.id===selected.id),button=$('set-destination');
+ button.textContent=active?'Destination set ✓':'Set destination';button.classList.toggle('is-set',active);button.disabled=active;button.setAttribute('aria-pressed',String(active));
+ $('clear-destination').style.display=cur?'block':'none';
+ document.querySelectorAll('.item').forEach(e=>{const dest=!!(cur&&e.id==='i-'+cur.id),tag=e.querySelector('.dest-tag');e.classList.toggle('destination',dest);if(tag)tag.hidden=!dest})}
+function pick(id){const b=C.buildings.find(x=>x.id==id);if(!b)return;
+ if(selected&&selected.id!==id&&selected!==cur)mk[selected.id].setIcon(ic(0)).setZIndexOffset(0);selected=b;mk[id].setIcon(ic(1,cur===b)).setZIndexOffset(1000);
+ document.querySelectorAll('.item').forEach(e=>e.classList.toggle('on',e.id=='i-'+id));
+ const li=$('i-'+id);if(li)li.scrollIntoView({block:'nearest'});map.flyTo([b.lat,b.lng],map.getMinZoom()+1.5);history.replaceState(null,'','#'+id);$('info').style.display='block';
+ const im=$('ph'),empty=document.querySelector('#info .photo-empty');
+ im.onerror=()=>{im.style.display='none';empty.style.display='flex'};
+ im.onload=()=>{im.style.display='block';empty.style.display='none'};
+ setupMapGallery(b);
+ $('nm').textContent=b.name;$('ds').textContent=b.desc;
+ updateDestinationUI();
+ if(cur===b)route();else $('dist').textContent=cur?`Current destination: ${cur.name}. Set this location to change it.`:'Choose “Set destination” to display a pathway.';
+ if($('vg').checked&&me&&cur===b)tell()}
+function buildPathGraph(){pathGraph={};C.paths.forEach(path=>{for(let i=1;i<path.length;i++){
+ const a=path[i-1],b=path[i],ka=a.join(','),kb=b.join(','),la=px(a[0],a[1]),lb=px(b[0],b[1]);
+ if(!pathGraph[ka])pathGraph[ka]={xy:a,edges:[]};if(!pathGraph[kb])pathGraph[kb]={xy:b,edges:[]};
+ const weight=map.distance(la,lb);pathGraph[ka].edges.push({to:kb,weight});pathGraph[kb].edges.push({to:ka,weight});
+ }})}
+function nearestPathNode(point){let best=null,dist=Infinity;Object.keys(pathGraph).forEach(k=>{const n=pathGraph[k],d=map.distance(point,px(n.xy[0],n.xy[1]));if(d<dist){best=k;dist=d}});return{key:best,distance:dist}}
+function findPath(start,end){const from=nearestPathNode(start),to=nearestPathNode(end);if(!from.key||!to.key)return null;
+ const dist={},prev={},unvisited=new Set(Object.keys(pathGraph));unvisited.forEach(k=>dist[k]=Infinity);dist[from.key]=0;
+ while(unvisited.size){let current=null,best=Infinity;unvisited.forEach(k=>{if(dist[k]<best){best=dist[k];current=k}});
+  if(current===null||current===to.key)break;unvisited.delete(current);
+  pathGraph[current].edges.forEach(e=>{if(unvisited.has(e.to)&&best+e.weight<dist[e.to]){dist[e.to]=best+e.weight;prev[e.to]=current}})}
+ if(!isFinite(dist[to.key]))return null;const keys=[];for(let k=to.key;k;k=prev[k]){keys.unshift(k);if(k===from.key)break}
+ if(keys[0]!==from.key)return null;return{points:[start,...keys.map(k=>px(pathGraph[k].xy[0],pathGraph[k].xy[1])),end],
+  distance:from.distance+dist[to.key]+to.distance}}
+function route(){clearRoute();if(!me||!cur){if(selected===cur)$('dist').textContent=me?'':'Press “Where am I?” for an approximate campus pathway.';return}
+ if(!L.latLngBounds(C.bounds).contains(me)){if(selected===cur)$('dist').textContent='An on-campus pathway is available after your location is on campus.';return}
+ const result=findPath(me,[cur.lat,cur.lng]);if(!result){$('dist').textContent='No pathway could be found for this location.';return}
+ line=L.polyline(result.points,{color:'#1464d2',weight:6,opacity:.9,lineCap:'round',lineJoin:'round'}).addTo(map);
+ const d=result.distance;if(selected===cur)$('dist').textContent=`Approx. campus pathway: ${fm(d)} · ${Math.max(1,Math.round(d/70))} min estimated walk.`}
+function say(t){$('status').textContent=t}
+function goMe(cb){if(!navigator.geolocation)return say('Geolocation is not supported in this browser');say('Finding your approximate location…');
+  if(locWatch!==null){navigator.geolocation.clearWatch(locWatch);locWatch=null}
+  locWatch=navigator.geolocation.watchPosition(p=>{const first=!me;me=[p.coords.latitude,p.coords.longitude];
+  meM?meM.setLatLng(me):meM=L.marker(me,{icon:L.divIcon({className:'',html:'<div class="me"></div>',iconSize:[16,16]})}).addTo(map).bindTooltip('You are here');
+   const radius=Math.max(10,Math.round(p.coords.accuracy||0));if(accuracyM){accuracyM.setLatLng(me).setRadius(radius)}else accuracyM=L.circle(me,{radius,weight:1,color:'#2d8cff',fillOpacity:.08}).addTo(map);
+   say(`${L.latLngBounds(C.bounds).contains(me)?'Location found':'You appear to be outside the campus'} · accuracy about ${radius} m`);route();if(first&&cb)cb()},
+   ()=>say('Location unavailable. Allow location access or use the searchable directory.'),
+   {enableHighAccuracy:true,timeout:15000,maximumAge:5000})}
+// Voice teller: says where you are and how far the destination is
+function tell(){if(!me){speak('Finding your location. Please allow location access.');return goMe(tell)}
+ let best=null,bd=1e12;C.buildings.forEach(b=>{const d=map.distance(me,[b.lat,b.lng]);if(d<bd){bd=d;best=b}});
+ let t=L.latLngBounds(C.bounds).contains(me)?`You are near ${best.name}, about ${fm(bd)} away.`:`You appear to be outside the campus. The nearest campus location is ${best.name}, ${fm(bd)} away.`;
+ if(cur){const routeResult=findPath(me,[cur.lat,cur.lng]);t+=routeResult?` The approximate campus pathway to ${cur.name} is ${fm(routeResult.distance)}.`:` Select a destination on campus for an approximate pathway.`}
+ else t+=' Choose a destination to hear how far it is.';
+ say(t);speak(t)}
